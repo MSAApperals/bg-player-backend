@@ -3,19 +3,81 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build as esbuild } from "esbuild";
 import esbuildPluginPino from "esbuild-plugin-pino";
-import { rm } from "node:fs/promises";
+import { copyFile, chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 
 // Plugins (e.g. 'esbuild-plugin-pino') may use `require` to resolve dependencies
 globalThis.require = createRequire(import.meta.url);
 
 const artifactDir = path.dirname(fileURLToPath(import.meta.url));
+const YT_DLP_DOWNLOADS = {
+  win32: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe",
+  linux: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux",
+  darwin: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos",
+};
+const ytDlpTargetPlatform = process.env.YT_DLP_TARGET_PLATFORM || process.platform;
+
+function getBundledBinaryName(baseName, platform) {
+  return platform === "win32" ? `${baseName}.exe` : baseName;
+}
+
+async function ensureYtDlpBinary() {
+  const binaryUrl = YT_DLP_DOWNLOADS[ytDlpTargetPlatform];
+  if (!binaryUrl) {
+    throw new Error(`Unsupported platform for yt-dlp auto-download: ${ytDlpTargetPlatform}`);
+  }
+
+  const localBinDir = path.resolve(artifactDir, ".local/bin");
+  const binaryName = getBundledBinaryName("yt-dlp", ytDlpTargetPlatform);
+  const binaryPath = path.join(localBinDir, binaryName);
+
+  try {
+    await chmod(binaryPath, 0o755);
+    return binaryPath;
+  } catch {}
+
+  const response = await fetch(binaryUrl, { redirect: "follow" });
+  if (!response.ok) {
+    throw new Error(`Failed to download yt-dlp from ${binaryUrl}: ${response.status} ${response.statusText}`);
+  }
+
+  const body = await response.arrayBuffer();
+  await mkdir(localBinDir, { recursive: true });
+  await writeFile(binaryPath, Buffer.from(body));
+  if (ytDlpTargetPlatform !== "win32") {
+    await chmod(binaryPath, 0o755);
+  }
+  return binaryPath;
+}
+
+async function findCookiesFile() {
+  const candidates = [
+    path.resolve(artifactDir, ".secrets/youtube-cookies.txt"),
+    path.resolve(artifactDir, "www_youtube_com_cookies.txt"),
+  ];
+
+  for (const candidate of candidates) {
+    try {
+      const contents = await readFile(candidate, "utf8");
+      if (contents.trim()) {
+        return candidate;
+      }
+    } catch {}
+  }
+
+  return null;
+}
 
 async function buildAll() {
   const distDir = path.resolve(artifactDir, "dist");
   await rm(distDir, { recursive: true, force: true });
+  const ytDlpBinaryPath = await ensureYtDlpBinary();
+  const cookiesFilePath = await findCookiesFile();
 
   await esbuild({
-    entryPoints: [path.resolve(artifactDir, "src/index.ts")],
+    entryPoints: [
+      path.resolve(artifactDir, "src/index.ts"),
+      path.resolve(artifactDir, "src/vercel.ts"),
+    ],
     platform: "node",
     bundle: true,
     format: "esm",
@@ -118,6 +180,20 @@ globalThis.__dirname = __bannerPath.dirname(globalThis.__filename);
     `,
     },
   });
+
+  const runtimeBinDir = path.resolve(distDir, "bin");
+  await mkdir(runtimeBinDir, { recursive: true });
+  const runtimeYtDlpPath = path.join(runtimeBinDir, path.basename(ytDlpBinaryPath));
+  await copyFile(ytDlpBinaryPath, runtimeYtDlpPath);
+  if (ytDlpTargetPlatform !== "win32") {
+    await chmod(runtimeYtDlpPath, 0o755);
+  }
+
+  if (cookiesFilePath) {
+    const runtimeAuthDir = path.resolve(distDir, "auth");
+    await mkdir(runtimeAuthDir, { recursive: true });
+    await copyFile(cookiesFilePath, path.join(runtimeAuthDir, "youtube-cookies.txt"));
+  }
 }
 
 buildAll().catch((err) => {

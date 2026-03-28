@@ -2,18 +2,27 @@ import path from "path";
 import { existsSync } from "fs";
 import { spawn, type SpawnOptions } from "child_process";
 
-const LOCAL_BIN_DIR = path.resolve(__dirname, "../../../../.local/bin");
-
 function localBinaryName(baseName: string): string {
   return process.platform === "win32" ? `${baseName}.exe` : baseName;
+}
+
+function getBinSearchDirs(): string[] {
+  return [
+    path.resolve(__dirname, "bin"),
+    path.resolve(process.cwd(), "dist/bin"),
+  ];
 }
 
 function resolveBinary(envName: string, baseName: string): string {
   const explicit = process.env[envName];
   if (explicit) return explicit;
 
-  const localPath = path.join(LOCAL_BIN_DIR, localBinaryName(baseName));
-  if (existsSync(localPath)) return localPath;
+  for (const dir of getBinSearchDirs()) {
+    const localPath = path.join(dir, localBinaryName(baseName));
+    if (existsSync(localPath)) {
+      return localPath;
+    }
+  }
 
   return baseName;
 }
@@ -25,11 +34,12 @@ export const ffprobeBin = resolveBinary("FFPROBE_BIN", "ffprobe");
 export function withLocalBinEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
-  if (!existsSync(LOCAL_BIN_DIR)) return { ...env };
+  const binDirs = getBinSearchDirs().filter((dir) => existsSync(dir));
+  if (binDirs.length === 0) return { ...env };
 
   return {
     ...env,
-    PATH: `${LOCAL_BIN_DIR}${path.delimiter}${env.PATH ?? process.env.PATH ?? ""}`,
+    PATH: `${binDirs.join(path.delimiter)}${path.delimiter}${env.PATH ?? process.env.PATH ?? ""}`,
   };
 }
 

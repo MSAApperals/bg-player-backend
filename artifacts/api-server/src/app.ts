@@ -4,6 +4,7 @@ import pinoHttp from "pino-http";
 import router from "./routes";
 import { logger } from "./lib/logger";
 import { telemetryMiddleware } from "./lib/telemetry";
+import testerRouter from "./routes/tester";
 
 const app: Express = express();
 
@@ -31,6 +32,7 @@ app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
+app.use(testerRouter);
 app.use("/api", router);
 
 app.get("/", (_req, res) => {
