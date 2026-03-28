@@ -1,0 +1,11 @@
+.git
+.vercel
+.local
+node_modules
+**/node_modules
+**/dist
+**/.expo
+**/.next
+attached_assets
+.env
+.env.*
