@@ -17,6 +17,7 @@ let innertubeEvaluatorInstalled = false;
 let cachedYtDlpCookiesPath: string | null | undefined;
 
 type NormalizedQuality = "direct" | "audio" | number;
+type YtDlpCookieSource = "env:file" | "env:inline" | "bundled" | "none";
 
 type YtDlpFormat = {
   url?: string;
@@ -676,6 +677,55 @@ async function getYtDlpCookiesPath(): Promise<string | undefined> {
   const cookiesPath = await writeCookiesToTmp(cookieContents);
   cachedYtDlpCookiesPath = cookiesPath;
   return cookiesPath;
+}
+
+export async function getYtDlpAuthInfo(): Promise<{
+  configured: boolean;
+  source: YtDlpCookieSource;
+  path?: string;
+}> {
+  const explicitFile = process.env.YT_DLP_COOKIES_FILE;
+  if (explicitFile) {
+    return {
+      configured: true,
+      source: "env:file",
+      path: explicitFile,
+    };
+  }
+
+  const inlineCookies = process.env.YT_DLP_COOKIES_TXT;
+  const encodedCookies = process.env.YT_DLP_COOKIES_B64;
+  if (inlineCookies?.trim() || encodedCookies?.trim()) {
+    return {
+      configured: true,
+      source: "env:inline",
+      path: await getYtDlpCookiesPath(),
+    };
+  }
+
+  const bundledCandidates = [
+    path.resolve(__dirname, "auth/youtube-cookies.txt"),
+    path.resolve(process.cwd(), "dist/auth/youtube-cookies.txt"),
+    path.resolve(process.cwd(), "auth/youtube-cookies.txt"),
+  ];
+
+  for (const candidate of bundledCandidates) {
+    try {
+      const candidateContents = await readFile(candidate, "utf8");
+      if (candidateContents.trim()) {
+        return {
+          configured: true,
+          source: "bundled",
+          path: await getYtDlpCookiesPath(),
+        };
+      }
+    } catch {}
+  }
+
+  return {
+    configured: false,
+    source: "none",
+  };
 }
 
 async function ytDumpJsonWithClient(videoId: string, client: string): Promise<YtDlpDump> {

@@ -3,12 +3,31 @@ import {
   getRequestLogs, getTelemetryStats, getServerLoad,
   blockIP, unblockIP, getBlockedIPs
 } from "../lib/telemetry";
+import { getYtDlpRuntimeInfo } from "../lib/binaries";
+import { getYtDlpAuthInfo } from "../lib/resolver";
 
 const router = Router();
 
 router.get("/admin/stats", (_req, res) => res.json(getTelemetryStats()));
 
 router.get("/admin/load", (_req, res) => res.json(getServerLoad()));
+
+router.get("/admin/runtime", async (_req, res) => {
+  const [ytDlp, auth] = await Promise.all([
+    getYtDlpRuntimeInfo(),
+    getYtDlpAuthInfo(),
+  ]);
+
+  res.json({
+    ytDlp,
+    auth,
+    environment: {
+      nodeEnv: process.env.NODE_ENV || "development",
+      render: !!process.env.RENDER,
+      vercel: !!process.env.VERCEL,
+    },
+  });
+});
 
 router.get("/admin/logs", (_req, res) => {
   const limit = parseInt(String(_req.query.limit ?? "100"), 10);
